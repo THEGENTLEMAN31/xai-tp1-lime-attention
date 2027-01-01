@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>TP1 XAI - BONGA TCHINGA Jose</title>
+<style>
+@page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+* { box-sizing: border-box; }
+body { font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif; font-size: 10pt; line-height: 1.45; color: #1b1f23; margin: 0; }
+h1 { color: #1f3a5f; font-size: 19pt; margin: 0 0 2mm 0; line-height: 1.2; }
+h2 { color: #1f3a5f; font-size: 13.5pt; margin: 5mm 0 2mm 0; padding-bottom: 1.2mm; border-bottom: 1.2px solid #2e6da4; page-break-after: avoid; }
+h3 { color: #2e6da4; font-size: 11pt; margin: 4mm 0 1.5mm 0; page-break-after: avoid; }
+p { margin: 0 0 2.2mm 0; text-align: justify; }
+ul, ol { margin: 0 0 2.5mm 0; padding-left: 5mm; }
+li { margin-bottom: 0.9mm; }
+.meta { color: #5b6770; font-size: 9.2pt; margin-bottom: 5mm; border-bottom: 2px solid #2e6da4; padding-bottom: 3mm; }
+.meta strong { color: #1b1f23; }
+figure { margin: 3mm 0 4mm 0; text-align: center; page-break-inside: avoid; }
+figure img { max-width: 100%; max-height: 95mm; border: 1px solid #d8dee4; border-radius: 1mm; }
+figcaption { font-size: 8.4pt; color: #5b6770; margin-top: 1.2mm; font-style: italic; }
+table { width: 100%; border-collapse: collapse; margin: 2.5mm 0 4mm 0; font-size: 8.8pt; page-break-inside: avoid; }
+th { background: #1f3a5f; color: white; padding: 1.4mm 1.5mm; text-align: left; font-weight: 600; }
+td { border-bottom: 0.5px solid #d8dee4; padding: 1.3mm 1.5mm; vertical-align: top; }
+tr:nth-child(even) td { background: #f7f9fb; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.6pt; background: #eef2f6; padding: 0.2mm 1mm; border-radius: 1mm; }
+.callout { background: #eef5fb; border-left: 3.5px solid #2e6da4; padding: 2.5mm 3.5mm; margin: 2.5mm 0 3.5mm 0; page-break-inside: avoid; }
+.small { font-size: 8.6pt; color: #5b6770; }
+.pb { page-break-before: always; }
+</style>
+</head>
+<body>
+<h1>Interprétabilité des LLM : LIME contre Attention</h1>
+<div class="meta">
+<strong>BONGA TCHINGA Jose</strong><br>
+TP1 Explainable AI · Modèle <code>Qwen/Qwen2.5-0.5B</code> · Prompt : « Quelle est la capitale du Maroc ? Est-ce Rabat ou Casablanca ? La capitale est »<br>
+Exécution sur GPU Tesla T4 (Kaggle) · janvier 2027
+</div>
+
+<h2>1. Objectif et protocole</h2>
+<p>L'objectif est de comprendre pourquoi le modèle prédit le token suivant après le prompt imposé, en comparant une méthode de boîte blanche (les poids d'attention) et une méthode de boîte noire (LIME). Le modèle est chargé en <code>float16</code> avec <code>attn_implementation="eager"</code> pour rendre les matrices d'attention disponibles. Le prompt est tokenisé en 24 sous-tokens. Une unique passe avant avec <code>output_attentions=True</code> et <code>use_cache=True</code> fournit la prédiction, les 24 matrices d'attention et le cache KV. LIME évalue ensuite 100 variantes du prompt où des mots sont masqués aléatoirement (<code>num_samples=100</code>) et mesure la probabilité du token cible.</p>
+
+<table>
+<tr><th>Élément observé</th><th>Valeur mesurée</th></tr>
+<tr><td>Token prédit (top 1)</td><td><code>" Rab"</code> (id 35724), probabilité 0,8254</td></tr>
+<tr><td>Top 5</td><td><code>" Rab"</code> 0,8254 · <code>" toujours"</code> 0,0129 · <code>" le"</code> 0,0126 · <code>" la"</code> 0,0104 · <code>" Cas"</code> 0,0100</td></tr>
+<tr><td>Attention</td><td>24 couches, forme [1, 14 têtes, 24, 24]</td></tr>
+<tr><td>Cache KV</td><td>24 couches, clé et valeur de forme [1, 2 têtes KV, 24, 64]</td></tr>
+<tr><td>Découpage</td><td>24 sous-tokens, par exemple <code>" capit"</code> + <code>"ale"</code>, <code>" Mar"</code> + <code>"oc"</code>, <code>" Rab"</code> + <code>"at"</code></td></tr>
+</table>
+
+<h2>2. Explication interne par l'attention</h2>
+<p>Pour la dernière couche et le dernier token du prompt (<code>" est"</code>), nous moyennons les poids d'attention sur les 14 têtes. Le token courant concentre 20,3 % de l'attention (auto-attention). Les deux réponses candidates regroupent presque autant : <code>" Rab"</code> (15,5 %) et <code>"at"</code> (3,9 %), soit 19,4 % pour « Rabat » ; <code>" Cas"</code> (12,4 %), <code>"ca"</code> (5,9 %), <code>"lan"</code> (0,9 %) et <code>"ab"</code> (0,2 %), soit 19,3 % pour « Casablanca ». Le pays « Maroc » ne reçoit que 4,3 % (<code>" Mar"</code> 1,3 % + <code>"oc"</code> 2,9 %) et le mot « capitale » 2,1 %. Le modèle consulte donc surtout les candidats explicitement présents dans la question et le token qui précède immédiatement la génération.</p>
+<figure>
+<img src="figs/attention.png" alt="Attention par token">
+<figcaption>Figure 1. Attention moyenne sur les têtes de la dernière couche, dernier token, pour chacun des 24 sous-tokens du prompt.</figcaption>
+</figure>
+
+<h2>3. Explication externe avec LIME</h2>
+<p>La fonction <code>predict_proba</code> renvoie la probabilité du token cible <code>" Rab"</code> pour chaque prompt perturbé. LIME entraîne un modèle linéaire local sur 100 échantillons et attribue un poids à chacun des 12 mots du prompt. Les poids positifs désignent les mots dont la présence augmente la probabilité de « Rabat ».</p>
+<figure>
+<img src="figs/lime.png" alt="Poids LIME">
+<figcaption>Figure 2. Poids LIME des mots du prompt pour la prédiction du token cible <code>" Rab"</code> (100 échantillons).</figcaption>
+</figure>
+<p>Les mots les plus favorables sont <code>"est"</code> (0,189), <code>"Quelle"</code> (0,150), <code>"Rabat"</code> (0,137), <code>"La"</code> (0,109) et <code>"Casablanca"</code> (0,063). Les mots <code>"ou"</code> (-0,086), <code>"ce"</code> (-0,045) et <code>"du"</code> (-0,030) jouent négativement. <code>"capitale"</code> (0,038) et <code>"Maroc"</code> (0,028) ont un poids positif faible.</p>
+
+<h2>4. Comparaison des deux méthodes</h2>
+<table>
+<tr><th>Mot</th><th>Attention cumulée (sous-tokens)</th><th>Poids LIME</th><th>Lecture</th></tr>
+<tr><td>Rabat</td><td>19,4 %</td><td>+0,137</td><td>Important dans les deux méthodes</td></tr>
+<tr><td>Casablanca</td><td>19,3 %</td><td>+0,063</td><td>Important dans les deux méthodes</td></tr>
+<tr><td>est</td><td>22,0 % (dont 20,3 % d'auto-attention)</td><td>+0,189</td><td>Fort dans les deux, mais l'attention inclut le token lui-même</td></tr>
+<tr><td>Maroc</td><td>4,3 %</td><td>+0,028</td><td>Faible dans les deux méthodes</td></tr>
+<tr><td>capitale</td><td>2,1 %</td><td>+0,038</td><td>Faible dans les deux méthodes</td></tr>
+<tr><td>Quelle</td><td>3,5 %</td><td>+0,150</td><td>Très valorisé par LIME, peu par l'attention</td></tr>
+<tr><td>ou</td><td>5,5 %</td><td>-0,086</td><td>Signes opposés</td></tr>
+</table>
+<p>Les deux méthodes convergent sur les candidats de réponse (« Rabat » et « Casablanca »), qui dominent l'attention et comptent parmi les poids LIME les plus forts. En revanche, « Maroc » et « capitale » sont étonnamment discrets dans les deux explications, alors qu'ils semblaient sémantiquement décisifs. LIME accorde davantage de poids aux mots de structure de la question (« Quelle », « La »), tandis que l'attention se concentre sur les entités candidates. Les divergences de signe sur « ou » et les écarts sur « Quelle » montrent que les deux méthodes ne mesurent pas la même grandeur : l'attention décrit où le modèle regarde, LIME estime l'effet moyen d'un retrait de mot sur la prédiction.</p>
+
+<h2>5. Rapidité et nombre d'appels au modèle</h2>
+<table>
+<tr><th>Méthode</th><th>Appels / passes</th><th>Temps mesuré</th><th>Équivalent sans batching</th></tr>
+<tr><td>Attention</td><td>1 passe avant avec <code>output_attentions=True</code></td><td>33,8 ms ± 0,6 ms (moyenne sur 20 mesures)</td><td>33,8 ms</td></tr>
+<tr><td>LIME</td><td>100 séquences évaluées, regroupées en 7 passes batchées de 16</td><td>304,5 ms</td><td>Environ 3,4 s pour 100 passes séquentielles</td></tr>
+</table>
+<p>Mesuré avec notre batching, LIME est environ 9 fois plus lent que l'attention (304,5 ms contre 33,8 ms) tout en évaluant 100 séquences contre une seule. Si les 100 variantes étaient évaluées une par une, comme dans le scénario naïf, le coût approcherait 100 fois celui de l'attention, soit environ 3,4 s. L'écart s'explique par le grand nombre d'évaluations nécessaires à LIME, atténué ici par le regroupement des séquences en lots sur GPU.</p>
+
+<h2>6. Limites et conclusion</h2>
+<p><strong>Limite de l'attention brute.</strong> Un poids d'attention n'est pas une contribution causale à la décision. Une part importante de l'attention reste sur le token courant (auto-attention de <code>" est"</code>), la moyenne sur 14 têtes efface leur spécialisation, et la granularité est le sous-token plutôt que le mot. L'attention indique où le modèle lit de l'information, pas ce qui aurait modifié la prédiction si le mot avait été retiré.</p>
+<p><strong>Limite de LIME.</strong> LIME repose sur 100 masquages aléatoires et un modèle linéaire local : le résultat est bruité et varie d'une exécution à l'autre, surtout pour les mots secondaires. Les prompts masqués sont hors distribution, l'explication est locale au prompt, et le coût est de 100 évaluations du modèle au lieu d'une. La méthode travaille au niveau des mots alors que le modèle utilise des sous-tokens, ce qui limite la comparaison directe avec l'attention.</p>
+<p><strong>Conclusion.</strong> Les deux approches sont complémentaires : l'attention montre que le modèle s'appuie sur « Rabat » et « Casablanca » au moment de prédire, tandis que LIME confirme le rôle positif de « Rabat » et relativise celui de « Maroc » et « capitale ». Pour un diagnostic fiable d'un LLM, il faut croiser ces méthodes avec des tests contrefactuels, car aucune des deux ne prouve à elle seule qu'un mot est causalement responsable de la prédiction.</p>
+
+<p class="small">Le notebook exécuté (<code>TP1_XAI_Bonga_Tchinga_Jose.ipynb</code>) contient le code complet, les sorties des cellules, les figures et la cellule Markdown finale répondant aux questions des parties A à D.</p>
+</body>
+</html>
